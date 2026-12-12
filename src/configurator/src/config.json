@@ -1,10 +1,248 @@
 {
+    "T": {
+        "robot_arm": {
+            "t": [
+                0,
+                0,
+                0
+            ],
+            "R": [
+                0,
+                0,
+                0
+            ]
+        },
+        "robot_camera": {
+            "t": [
+                0,
+                0,
+                0
+            ],
+            "R": [
+                0,
+                0,
+                0
+            ]
+        }
+    },
     "enable_stats": false,
     "robot_radius": 0.20,
     "obstacle_upper_threshold": 40,
     "free_lower_threshold": 200,
+    "arm_controller": {
+        "_": {
+            "L_0": "Vertical distance from base to shoulder",
+            "L_1": "Shoulder-to-elbow length",
+            "L_2": "Elbow-to-gripper length",
+            "h_g": "Gripper offset from the mounting point"
+        },
+        "L_0": 0.20,
+        "L_1": 0.30,
+        "L_2": 0.40,
+        "h_g": 0.05
+    },
     "camera": {
-        "device_idx": 0
+        "device_idx": 0,
+        "camera_matrix": [],
+        "dist_coeffs": []
+    },
+    "detector": {
+        "marker_size": 0.04,
+        "dict_type": "DICT_4X4_50",
+        "object_size": [
+            4.0,
+            4.0,
+            4.0
+        ],
+        "target_size": [
+            10.0,
+            10.0,
+            20.0
+        ],
+        "object_faces_transforms": [
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            }
+        ],
+        "target_faces_transforms": [
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "t": [
+                    0,
+                    0,
+                    0
+                ],
+                "R": [
+                    0,
+                    0,
+                    0
+                ]
+            }
+        ],
+        "objects": [
+            {
+                "id": 0,
+                "faces": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                ]
+            },
+            {
+                "id": 1,
+                "faces": [
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                ]
+            }
+        ],
+        "targets": [
+            {
+                "id": 0,
+                "name": "Target 1",
+                "faces": [
+                    12,
+                    13,
+                    14,
+                    15,
+                    16
+                ]
+            },
+            {
+                "id": 1,
+                "name": "Target 2",
+                "faces": [
+                    17,
+                    18,
+                    19,
+                    20,
+                    21
+                ]
+            }
+        ]
     },
     "stats": {
         "occgrid": false,
