@@ -61,7 +61,7 @@
         }
     },
     "camera": {
-        "device_idx": 2,
+        "device_idx": 0,
         "camera_matrix": [
             [
                 362.2087316285915,
