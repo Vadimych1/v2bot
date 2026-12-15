@@ -1,4 +1,5 @@
 from miniros import AsyncROSClient, datatypes, naming, aparsedata
+from scipy.spatial.transform import Rotation, Slerp
 from miniros_configurator import get_config
 import numpy as np
 import cv2 as cv
@@ -11,7 +12,7 @@ import time
 def make_transform(translation, rotation):
     """Create a 4x4 homogeneous transformation matrix."""
 
-    R, _ = cv.Rodrigues(np.asarray(rotation, dtype=np.float64).reshape(3, 1))
+    R = np.asarray(rotation, dtype=np.float64).reshape(3, 3)
 
     T = np.eye(4, dtype=np.float64)
     T[:3, :3] = R
@@ -150,22 +151,109 @@ class DetectorClient(AsyncROSClient):
         self._detector_params = cv.aruco.DetectorParameters()
         self._detector = cv.aruco.ArucoDetector(self._aruco_dict, self._detector_params)
 
+        self._smoothing_alpha = 0.3
+        self._state_ttl = 1.0
+        self._smoothed_state = {}
+
+    def _fuse_detections(self, detections):
+        raw_areas = np.array([d["area"] for d in detections], dtype=np.float64)
+        weights = raw_areas.copy()
+        if weights.sum() < 0:
+            weights = np.ones_like(weights)
+        weights /= weights.sum()
+
+        positions = np.stack([d["position"] for d in detections])
+        position = (positions * weights[:, None]).sum(axis=0)
+
+        quats = np.stack(
+            [Rotation.from_matrix(d["matrix"][:3, :3]).as_quat() for d in detections]
+        )
+
+        ref_idx = int(np.argmax(raw_areas))
+        ref = quats[ref_idx]
+
+        signs = np.sign(quats @ ref)
+        signs[signs == 0] = 1.0
+        quats = quats * signs[:, None]
+
+        q_avg = (quats * weights[:, None]).sum(axis=0)
+        q_avg /= np.linalg.norm(q_avg)
+
+        R = Rotation.from_quat(q_avg).as_matrix()
+        T = np.eye(4, dtype=np.float64)
+
+        T[:3, :3] = R
+        T[:3, 3] = position
+
+        return {
+            "id": detections[0]["id"],
+            "position": position,
+            "matrix": T,
+            "area": float(raw_areas.max()),
+            "marker_ids": [d["marker_id"] for d in detections if "marker_id" in d],
+            "n_markers": len(detections),
+        }
+
+    def _smooth(self, key, fused):
+        now = time.monotonic()
+        new_pos = fused["position"]
+        new_quat = Rotation.from_matrix(fused["matrix"][:3, :3]).as_quat()
+
+        prev = self._smoothed_state.get(key)
+        if prev is None or (now - prev["last_seen"]) > self._state_ttl:
+            smoothed_pos = new_pos.copy()
+            smoothed_quat = new_quat.copy()
+
+        else:
+            alpha = self._smoothing_alpha
+            smoothed_pos = prev["position"] + alpha * (new_pos - prev["position"])
+
+            q_prev = prev["quat"]
+            q_new = new_quat if np.dot(q_prev, new_quat) >= 0 else -new_quat
+            slerp = Slerp([0.0, 1.0], Rotation.from_quat([q_prev, q_new]))
+            smoothed_quat = slerp([alpha]).as_quat()[0]
+
+        self._smoothed_state[key] = {
+            "position": smoothed_pos,
+            "quat": smoothed_quat,
+            "last_seen": now,
+        }
+
+        R = Rotation.from_quat(smoothed_quat).as_matrix()
+        T = np.eye(4, dtype=np.float64)
+        T[:3, :3] = R
+        T[:3, 3] = smoothed_pos
+
+        # rotation -> Euler XYZ (roll, pitch, yaw) в радианах
+        rpy = Rotation.from_matrix(R).as_euler("xyz")
+
+        return {
+            "id": fused["id"],
+            "position": smoothed_pos,
+            "rotation": rpy,
+            "matrix": T,
+            "area": fused["area"],
+            "marker_ids": fused["marker_ids"],
+            "n_markers": fused["n_markers"],
+        }
+
     @aparsedata(datatypes.OpenCVImage)
-    def camera_handler(self, frame: cv.Mat):
-        gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
-        corners, ids, rejected = self._detector.detectMarkers(gray)
+    async def camera_handler(self, frame: cv.Mat):
+        # cv.imshow("cam", frame)
+        # cv.waitKey(1)
+
+        # gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
+        corners, ids, rejected = self._detector.detectMarkers(frame)
 
         if ids is None:
             return
 
         ids = ids.flatten()
 
-        best_objects = {}
-        best_targets = {}
-
+        grouped = {}
         for marker_corners, marker_id in zip(corners, ids):
             marker_id = int(marker_id)
-            marker_info = self._markers.get(marker_id, None)
+            marker_info = self._markers.get(marker_id)
 
             if marker_info is None:
                 continue
@@ -184,31 +272,26 @@ class DetectorClient(AsyncROSClient):
             T_camera_body = T_camera_marker @ invert_transform(T_body_marker)
             T_robot_body = self._T_robot_camera @ T_camera_body
 
-            position, rotation = transform_to_pose(T_robot_body)
             detection = {
                 "id": marker_info["id"],
-                "position": position,
-                "rotation": rotation,
+                "position": T_robot_body[:3, 3].copy(),
                 "matrix": T_robot_body,
-                "marker_id": marker_id,
                 "area": area,
+                "marker_id": marker_id,
             }
 
-            if marker_info["type"] == "object":
-                previous = best_objects.get(marker_info["id"], None)
+            key = (marker_info["type"], marker_info["id"])
+            grouped.setdefault(key, []).append(detection)
 
-                # select marker with best area
-                if previous is None or area > previous["area"]:
-                    best_objects[marker_info["id"]] = detection
-
-            elif marker_info["type"] == "target":
-                previous = best_targets.get(marker_info["id"], None)
-
-                if previous is None or area > previous["area"]:
-                    best_targets[marker_info["id"]] = detection
-
-        objects = list(best_objects.values())
-        targets = list(best_targets.values())
+        objects = []
+        targets = []
+        for (dtype, _oid), detections in grouped.items():
+            fused = self._fuse_detections(detections)
+            smoothed = self._smooth((dtype, _oid), fused)
+            if dtype == "object":
+                objects.append(smoothed)
+            else:
+                targets.append(smoothed)
 
         if objects or targets:
             self.detection_queue.put((objects, targets))
@@ -230,17 +313,25 @@ async def main():
         targets_topic = await client.topic(TARGETS_TOPIC, ObjectDatatype)
 
         while is_running.is_set():
-            objects, targets = await asyncio.to_thread(client.detection_queue.get(True))
+            try:
+                objects, targets = await asyncio.to_thread(
+                    client.detection_queue.get, block=True, timeout=0.01
+                )
+
+            except queue.Empty:
+                await asyncio.sleep(0.01)
+                continue
 
             for obj in objects:
+                r, p, y = Rotation.from_matrix(obj["matrix"][:3, :3]).as_euler("xyz")
                 wrap = ObjectDatatype(
                     pose=datatypes.Pose6DoF(
                         x=obj["position"][0],
                         y=obj["position"][1],
                         z=obj["position"][2],
-                        roll=obj["rotation"][0],
-                        pitch=obj["rotation"][1],
-                        yaw=obj["rotation"][2],
+                        roll=r,
+                        pitch=p,
+                        yaw=y,
                     ),
                     size=Vector3f(
                         x=object_size[0],
@@ -254,14 +345,15 @@ async def main():
                 await objects_topic.post(wrap)
 
             for tgt in targets:
+                r, p, y = Rotation.from_matrix(tgt["matrix"][:3, :3]).as_euler("xyz")
                 wrap = ObjectDatatype(
                     pose=datatypes.Pose6DoF(
                         x=tgt["position"][0],
                         y=tgt["position"][1],
                         z=tgt["position"][2],
-                        roll=tgt["rotation"][0],
-                        pitch=tgt["rotation"][1],
-                        yaw=tgt["rotation"][2],
+                        roll=r,
+                        pitch=p,
+                        yaw=y,
                     ),
                     size=Vector3f(
                         x=target_size[0],

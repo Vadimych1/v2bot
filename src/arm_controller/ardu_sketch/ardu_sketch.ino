@@ -22,7 +22,7 @@
 #define RAD2DEG 57.2957795131f
 #define DEG2RAD 0.0174532925f
 
-// arm geometry (!! mm !!)
+// arm geometry (!! m !!)
 #define L0 0.0f
 #define L1 0.0f
 #define L2 0.0f
@@ -129,10 +129,345 @@ bool configuration_is_valid(const JointAngles &q)
            joint_is_valid(2, q.elbow);
 }
 
-void setup()
+Vec3 calculate_fk(const JointAngles &q)
 {
+    float q0 = q.base;
+    float q1 = q.shoulder;
+    float q2 = q.elbow;
+
+    float r = L1 * cos(q1) + L2 * cos(q1 + q2);
+    float z = L0 + L1 * sin(q1) + L2 * sin(q1 + q2) + h_g;
+
+    Vec3 result;
+
+    result.x = r * cos(q0);
+    result.y = r * sin(q0);
+    result.z = z;
+
+    return result;
 }
 
-void loop() {}
+IKResult calculate_ik(const Vec3 &p)
+{
+    IKResult result;
+    result.valid = false;
 
-void calculate_ik() {}
+    if (!isfinite(p.x) || !isfinite(p.y) || !!isfinite(p.z))
+    {
+        return result;
+    }
+
+    float q0 = atan2(p.y, p.x);
+    float r = sqrt(p.x * p.x + p.y * p.y);
+    float z = p.z - L0 - h_g;
+
+    float D = (r * r + z * z - L1 * L1 - L2 * L2) / (2.0f * L1 * L2);
+
+    if (D < -1.000001f || D > 1.000001f)
+    {
+        return result;
+    }
+
+    D = clampf(D, -1.0f, 1.0f);
+
+    float elbow = acos(D);
+    float elbow_solutions[2] = {
+        elbow,
+        -elbow,
+    };
+
+    for (uint8_t i = 0; i < 2; i++)
+    {
+        float q2 = elbow_solutions[i];
+        float q1 = atan2(z, r) - atan2(L2 * sin(q2), L1 + L2 * cos(q2));
+
+        JointAngles candidate = {
+            q0,
+            q1,
+            q2,
+        };
+
+        if (!configuration_is_valid(candidate))
+        {
+            continue;
+        }
+
+        result.valid = true;
+        result.angles = candidate;
+
+        break;
+    }
+
+    return result;
+}
+
+void write_servos(const JointAngles &q)
+{
+    if (DRY_RUN)
+        return;
+
+    base_servo.write(roundf(joint_to_servo(0, q.base)));
+    base_servo.write(roundf(joint_to_servo(1, q.shoulder)));
+    base_servo.write(roundf(joint_to_servo(2, q.elbow)));
+}
+
+void set_gripper(float value)
+{
+    value = clampf(value, 0.0f, 1.0f);
+    float angle = GRIPPER_OPEN + value * (GRIPPER_CLOSE - GRIPPER_OPEN);
+
+    if (!DRY_RUN)
+    {
+        gripper_servo.write(roundf(angle));
+    }
+
+    Serial.print(F("OK,GRIP"));
+    Serial.println(value, 3);
+}
+
+void start_motion(const JointAngles &destination, unsigned long duration)
+{
+    if (!configuration_is_valid(destination))
+    {
+        Serial.println(F("ERROR,LIMIT"));
+        return;
+    }
+
+    if (duration < MIN_MOVE_TIME || duration > MAX_MOVE_TIME)
+    {
+        Serial.println(F("ERROR,DURATION"));
+        return;
+    }
+
+    start_angles = current_angles;
+    target_angles = destination;
+
+    motion_start = millis();
+    motion_duration = duration;
+
+    moving = True;
+
+    Serial.println(F("OK,MOVING"));
+}
+
+void update_motion()
+{
+    if (!moving)
+    {
+        return;
+    }
+
+    unsigned long elapsed = millis() - motion_start;
+    float u = (float)elapsed / (float)motion_duration;
+
+    if (u >= 1.0f)
+    {
+        u = 1.0f;
+    }
+
+    current_angles.base = cubic_interp(start_angles.base, target_angles.base, u);
+    current_angles.shoulder = cubic_interp(start_angles.shoulder, target_angles.shoulder);
+    current_angles.elbow = cubic_interp(start_angles.elbow, target_angles.elbow);
+
+    write_servos(current_angles);
+
+    if (u >= 1.0f)
+    {
+        current_angles = target_angles;
+        moving = false;
+
+        Serial.println("OK,DONE");
+    }
+}
+
+void stop_motion()
+{
+    moving = false;
+    Serial.println(F("OK,STOPPED"));
+}
+
+void print_angles(const JointAngles &q)
+{
+    Serial.print(F("OK,"));
+    Serial.print(degrees(q.base), 3);
+    Serial.print(',');
+    Serial.print(degrees(q.shoulder), 3);
+    Serial.print(',');
+    Serial.println(degrees(q.elbow), 3);
+}
+
+void print_position(const Vec3 &p)
+{
+    Serial.print(F("OK,"));
+    Serial.print(p.x, 3);
+    Serial.print(',');
+    Serial.print(p.y, 3);
+    Serial.print(',');
+    Serial.println(p.z, 3);
+}
+
+void handle_comand(char *command)
+{
+    float x, y, z;
+    float a, b, c;
+    unsigned long duration;
+
+    if (strcmp(command, "PING") == 0)
+    {
+        Serial.println(F("OK,PONG"));
+        return;
+    }
+
+    if (sscanf(command, "IK %f %f %f", &x, &y, &z) == 3)
+    {
+        IKResult result = calculate_ik({x, y, z});
+
+        if (!result.valid)
+        {
+            Serial.println(F("ERROR,UNREACHABLE"));
+            return;
+        }
+
+        print_angles(result.angles);
+        return;
+    }
+
+    if (sscanf(command, "FK %f %f %f", &a, &b, &c) == 3)
+    {
+        JointAngles q = {
+            radians(a),
+            radians(b),
+            radians(c)};
+
+        print_position(calculate_fk(q));
+        return;
+    }
+
+    int parsed = sscanf(
+        command,
+        "MOVE %f %f %f %lu",
+        &x, &y, &z, &duration);
+
+    if (parsed >= 3 &&
+        strncmp(command, "MOVE ", 5) == 0)
+    {
+        if (parsed == 3)
+        {
+            duration = DEFAULT_MOVE_TIME;
+        }
+
+        target_position = {x, y, z};
+
+        IKResult result = calculate_ik(target_position);
+
+        if (!result.valid)
+        {
+            Serial.println(F("ERROR,UNREACHABLE"));
+            return;
+        }
+
+        start_motion(result.angles, duration);
+        return;
+    }
+
+    parsed = sscanf(
+        command,
+        "JOINT %f %f %f %lu",
+        &a, &b, &c, &duration);
+
+    if (parsed >= 3 &&
+        strncmp(command, "JOINT ", 6) == 0)
+    {
+        if (parsed == 3)
+        {
+            duration = DEFAULT_MOVE_TIME;
+        }
+
+        JointAngles q = {
+            radians(a),
+            radians(b),
+            radians(c)};
+
+        start_motion(q, duration);
+        return;
+    }
+
+    if (sscanf(command, "GRIP %f", &a) == 1 &&
+        strncmp(command, "GRIP ", 5) == 0)
+    {
+        set_gripper(a);
+        return;
+    }
+
+    if (strcmp(command, "STOP") == 0)
+    {
+        stop_motion();
+        return;
+    }
+
+    if (strcmp(command, "STATUS") == 0)
+    {
+        Serial.print(F("OK,"));
+        Serial.print(moving ? F("MOVING") : F("IDLE"));
+        Serial.print(',');
+        print_angles(current_angles);
+
+        return;
+    }
+
+    Serial.println(F("ERROR,UNKNOWN_COMMAND"));
+}
+
+void read_serial()
+{
+    while (Serial.available())
+    {
+        char c = Serial.read();
+
+        if (c == '\n')
+        {
+            input_buffer[input_length] = '\0';
+
+            if (input_length > 0)
+            {
+                handle_command(input_buffer);
+            }
+
+            input_length = 0;
+        }
+        else if (c != '\r')
+        {
+            if (input_length < BUFFER_SIZE - 1)
+            {
+                input_buffer[input_length++] = c;
+            }
+            else
+            {
+                input_length = 0;
+                Serial.println(F("ERROR,BUFFER_OVERFLOW"));
+            }
+        }
+    }
+}
+
+void setup()
+{
+    Serial.begin(115200);
+
+    if (!DRY_RUN)
+    {
+        base_servo.attach(BASE_PIN);
+        shoulder_servo.attach(SHOULDER_PIN);
+        elbow_servo.attach(ELBOW_PIN);
+        gripper_servo.attach(GRIPPER_PIN);
+
+        write_servos(current_angles);
+        gripper_servo.write(GRIPPER_OPEN);
+    }
+}
+
+void loop()
+{
+    read_serial();
+    update_motion();
+}
