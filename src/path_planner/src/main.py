@@ -136,6 +136,8 @@ class PathPlanner(AsyncROSClient):
         )
         self._path_smooth_iter = get_config("path_planner.pathfinder.path_smooth_iter")
 
+        self.requester = None
+
         # topics
         self.add_topic_handler(
             self.occupancy_grid_handler,
@@ -524,6 +526,7 @@ class PathPlanner(AsyncROSClient):
 
     @aparsedata(Goal2D)
     async def goal_handler(self, goal, from_node):
+        self.requester = from_node
         self.end_pos = (goal.x, goal.y)
 
         await self.anon(
@@ -563,9 +566,17 @@ async def main():
         k = 0
         failed = 0
 
+        reached_posted = False
+
         while True:
             await asyncio.sleep(rebuild_check_time)
             k += 1
+
+            not_reached = (
+                client.start_pos is not None
+                and client.distance(client.start_pos, client.end_pos)
+                > min_distance_from_start_to_goal
+            )
 
             needs_rebuild = client.end_pos is not None and (
                 prev_goal is None
@@ -574,15 +585,19 @@ async def main():
                     and client.distance(client.end_pos, prev_goal)
                     > min_distance_between_goals
                 )
-                or (
-                    k >= max_no_rebuild_time / rebuild_check_time
-                    and client.start_pos is not None
-                    and client.distance(client.start_pos, client.end_pos)
-                    > min_distance_from_start_to_goal
-                )
+                or (k >= max_no_rebuild_time / rebuild_check_time and not_reached)
             )
 
+            if not not_reached and not reached_posted:
+                await client.anon(
+                    client.requester,
+                    GOAL_REPLY_ANON,
+                    GoalStateEnumDatatype.encode(GoalStateEnum.GOAL_REACHED),
+                )
+
             if needs_rebuild:
+                reached_posted = False
+
                 build_start = time.monotonic()
                 path = await asyncio.to_thread(
                     client.find_path,
@@ -616,12 +631,27 @@ async def main():
                         await path_topic.post([])
                         failed = 0
 
+                        if client.requester is not None:
+                            await client.anon(
+                                client.requester,
+                                GOAL_REPLY_ANON,
+                                GoalStateEnumDatatype.encode(GoalStateEnum.FAIL),
+                            )
+
                     print(f"[] Failed path in {build_end - build_start} seconds")
 
                 else:
                     failed = 0
 
                     await path_topic.post(np.asarray(path))
+
+                    if client.requester is not None:
+                        await client.anon(
+                            client.requester,
+                            GOAL_REPLY_ANON,
+                            GoalStateEnumDatatype.encode(GoalStateEnum.BUILT),
+                        )
+
                     print(f"[] Built path in {build_end - build_start} seconds")
 
                 prev_goal = client.end_pos

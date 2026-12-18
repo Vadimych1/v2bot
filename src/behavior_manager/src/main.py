@@ -1,7 +1,7 @@
 from .source.candidate_generator import CandidateGenerator, ExplorationCandidate
+from miniros import AsyncROSClient, datatypes, naming, aparsedata, get_logger
 from .source.state_machine import BehaviorStateMachine, BehaviorState
 from miniros_arm_controller import GRAB_STATE_ANON, PLACE_STATE_ANON
-from miniros import AsyncROSClient, datatypes, naming, aparsedata
 from miniros_detector.source.datatypes import ObjectDatatype
 from .source.frontier_detector import FrontierDetector
 from scipy.ndimage import distance_transform_edt
@@ -28,6 +28,7 @@ import numpy as np
 from . import *
 import asyncio
 import math
+import time
 
 
 # this client should implement this:
@@ -83,6 +84,8 @@ class BehaviorManagerClient(AsyncROSClient):
             connectivity=8,
         )
 
+        self.needs_update = True
+
         self.add_topic_handler(
             self.objects_handler,
             DETECTOR_CLIENT,
@@ -118,6 +121,8 @@ class BehaviorManagerClient(AsyncROSClient):
             self.on_goal_reply,
             GOAL_REPLY_ANON,
         )
+
+        self.logger = get_logger(CLIENT_NAME)
 
     def _world_to_pixel(self, wx: float, wy: float, resolution, of_x, of_y):
         px = math.floor(wx / resolution + of_x)
@@ -256,15 +261,27 @@ class BehaviorManagerClient(AsyncROSClient):
 
     # anon handlers for "arm_controller"
     @aparsedata(GrabStateEnumDatatype)
-    async def on_grab_state(self, state: GrabStateEnum, from_node): ...
+    async def on_grab_state(self, state: GrabStateEnum, from_node):
+        self.logger.debug(state)
 
     @aparsedata(PlaceStateEnumDatatype)
-    async def on_place_state(self, state: PlaceStateEnum, from_node): ...
+    async def on_place_state(self, state: PlaceStateEnum, from_node):
+        self.logger.debug(state)
 
     # anon handler for "path_planner"
     @aparsedata(GoalStateEnumDatatype)
     async def on_goal_reply(self, reply: GoalStateEnum, from_node):
-        print("set goal status:", reply)
+        if reply is GoalStateEnum.FAIL:
+            self.needs_update = True
+
+        elif reply is GoalStateEnum.GOAL_REACHED:
+            self.needs_update = True
+
+        elif reply is GoalStateEnum.BUILT:
+            self.needs_update = False
+
+        elif reply is GoalStateEnum.SUCCESS:
+            self.logger.debug("successfully set the goal")
 
 
 async def main():
@@ -280,6 +297,8 @@ async def main():
 
         await client.wait()
 
+        last_update = time.monotonic()
+
         while is_running.is_set():
             await asyncio.sleep(0.1)
             state = client._sm.state
@@ -291,6 +310,10 @@ async def main():
                 if not client._map_changed:
                     continue
 
+                if time.monotonic() - last_update < 10.0 or not client.needs_update:
+                    continue
+
+                last_update = time.monotonic()
                 client._map_changed = False
 
                 candidates = client.find_exploration_candidates()
@@ -304,6 +327,7 @@ async def main():
                 current_goal = goal
 
                 await client.go_to(current_goal.x, current_goal.y)
+                await asyncio.sleep(0.5)
 
             elif state == BehaviorState.COMPLETING_TASK:
                 pass
