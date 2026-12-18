@@ -12,17 +12,20 @@ from miniros_configurator import get_config
 
 from dataclasses import dataclass
 
+from . import *
+
+
 # spatial index for RRT*
 class _RRTIndex:
     __slots__ = ("rebuild_every", "_pos", "_kd", "_kd_size", "_pending")
-    
+
     def __init__(self, rebuild_every: int = 64) -> None:
         self.rebuild_every = rebuild_every
         self._pos: list[tuple[float, float]] = []
         self._kd: KDTree | None = None
         self._kd_size = 0
         self._pending: list[int] = []
-    
+
     def insert(self, pos) -> int:
         idx = len(self._pos)
         self._pos.append((float(pos[0]), float(pos[1])))
@@ -30,24 +33,24 @@ class _RRTIndex:
         if len(self._pending) >= self.rebuild_every:
             self._rebuild()
         return idx
-    
+
     def _rebuild(self) -> None:
         self._kd = KDTree(self._pos)
         self._kd_size = len(self._pos)
         self._pending.clear()
-    
+
     def nearest(self, pos) -> int:
         if not self._pos:
             return -1
-        
+
         best_idx = -1
-        best_d = float('inf')
-        
+        best_d = float("inf")
+
         if self._kd is not None and self._kd_size > 0:
             d, i = self._kd.query(pos)
             best_d = float(d)
             best_idx = int(i)
-        
+
         px, py = pos
         for idx in self._pending:
             x, y = self._pos[idx]
@@ -55,18 +58,18 @@ class _RRTIndex:
             if d < best_d:
                 best_d = d
                 best_idx = idx
-        
+
         return best_idx
-    
+
     def near(self, pos, radius: float) -> list[int]:
         if not self._pos:
             return []
-        
+
         if self._kd is not None and self._kd_size > 0:
             result = list(self._kd.query_ball_point(pos, radius))
         else:
             result = []
-        
+
         px, py = pos
         r2 = radius * radius
         for idx in self._pending:
@@ -75,15 +78,17 @@ class _RRTIndex:
             dy = py - y
             if dx * dx + dy * dy <= r2:
                 result.append(idx)
-        
+
         return result
+
 
 @dataclass(slots=True)
 class _RRTNode:
     pos: tuple[float, float]
     parent: int
     cost: float
-    children: list[int]    
+    children: list[int]
+
 
 class PathPlanner(AsyncROSClient):
     def __init__(self, ip="localhost", port=3000):
@@ -125,28 +130,32 @@ class PathPlanner(AsyncROSClient):
         self._obstacle_upper_threshold = get_config("obstacle_upper_threshold")
         self._free_lower_threshold = get_config("free_lower_threshold")
         self._allow_unknown = False
-        
-        self._greedy_shortcut_max_lookahead = get_config("path_planner.pathfinder.greedy_shortcut_max_lookahead")
+
+        self._greedy_shortcut_max_lookahead = get_config(
+            "path_planner.pathfinder.greedy_shortcut_max_lookahead"
+        )
         self._path_smooth_iter = get_config("path_planner.pathfinder.path_smooth_iter")
-        
+
         # topics
         self.add_topic_handler(
             self.occupancy_grid_handler,
             naming.Node.SLAM,
             naming.Topic.SLAM_OCCUPANCY_GRID,
         )
-        
+
         self.add_topic_handler(
             self.pose_handler,
             naming.Node.SLAM,
             naming.Topic.SLAM_POSE,
         )
-        
-        self.add_topic_handler(
-            self.goal_handler,
-            naming.Node.GOAL_MANAGER,
-            naming.Topic.GM_GOAL,
-        )
+
+        # self.add_topic_handler(
+        #     self.goal_handler,
+        #     naming.Node.GOAL_MANAGER,
+        #     naming.Topic.GM_GOAL,
+        # )
+
+        self.add_anon_handler(self.goal_handler, GOAL_ANON)
 
     def _dilate_grid(self, grid) -> bool:
         if grid is None:
@@ -197,16 +206,14 @@ class PathPlanner(AsyncROSClient):
         # note that this could be the possible problem; needs fixing
 
         # for robot to not stuck in the walls
-        if (
-            self.start_pos is not None
-            and self.distance((wx, wy), self.start_pos) <= (self.robot_radius_m * 0.6)
+        if self.start_pos is not None and self.distance((wx, wy), self.start_pos) <= (
+            self.robot_radius_m * 0.6
         ):
             return True
-        
+
         # for robot to be able to move to end_pos if it is near the wall
-        if (
-            self.end_pos is not None
-            and self.distance((wx, wy), self.end_pos) <= (self.robot_radius_m * 0.6)
+        if self.end_pos is not None and self.distance((wx, wy), self.end_pos) <= (
+            self.robot_radius_m * 0.6
         ):
             return True
 
@@ -216,10 +223,10 @@ class PathPlanner(AsyncROSClient):
         val = self.dilated_grid[py, px]
         if val < self._obstacle_upper_threshold:
             return False
-        
+
         if not self._allow_unknown and val < self._free_lower_threshold:
             return False
-        
+
         return True
 
     def _line_of_sight(
@@ -316,21 +323,21 @@ class PathPlanner(AsyncROSClient):
                 optimized_path.append(pixel_path[current_idx])
 
         return optimized_path
-    
+
     def _smooth_path(self, path, iterations=3):
         for _ in range(iterations):
             new_path = [path[0]]
-            
+
             for i in range(1, len(path) - 1):
                 x = 0.25 * path[i - 1][0] + 0.5 * path[i][0] + 0.25 * path[i + 1][0]
                 y = 0.25 * path[i - 1][1] + 0.5 * path[i][1] + 0.25 * path[i + 1][1]
-                
+
                 if self._line_of_sight(new_path[-1], (x, y)) and self._is_free((x, y)):
                     new_path.append((x, y))
-                
+
                 else:
                     new_path.append(path[i])
-                
+
             new_path.append(path[-1])
             path = new_path.copy()
 
@@ -347,7 +354,7 @@ class PathPlanner(AsyncROSClient):
         """
         RRT* Pathfinding
         """
-        
+
         self._allow_unknown = allow_unknown
         grid = self.grid
         start_pos = self.start_pos
@@ -378,14 +385,14 @@ class PathPlanner(AsyncROSClient):
         radius_floor = get_config("path_planner.pathfinder.rrt_star_radius_floor")
         radius_cap = get_config("path_planner.pathfinder.rrt_star_radius_cap")
         goal_bias = get_config("path_planner.pathfinder.goal_bias_chance")
-        
+
         def get_radius(n: int) -> float:
             if n <= 1:
                 return step_size * 2.0
-            
+
             gamma = gamma_factor * search_radius_factor
             r_theoretical = gamma * math.sqrt(math.log(n) / n)
-            
+
             r_floored = max(r_theoretical, step_size * radius_floor)
             return min(r_floored, step_size * radius_cap)
 
@@ -394,11 +401,11 @@ class PathPlanner(AsyncROSClient):
                 jitter = step_size * 2
                 rand_x = end_pos[0] + random.uniform(-jitter, jitter)
                 rand_y = end_pos[1] + random.uniform(-jitter, jitter)
-            
+
             else:
                 rand_x = random.uniform(self.min_x, self.max_x)
                 rand_y = random.uniform(self.min_y, self.max_y)
-            
+
             rand_point = self._world_to_pixel((rand_x, rand_y))
 
             nearest_idx = index.nearest(rand_point)
@@ -437,7 +444,9 @@ class PathPlanner(AsyncROSClient):
                 continue
 
             # insert new node
-            new_node = _RRTNode(pos=new_pos, parent=best_parent, cost=min_cost, children=[])
+            new_node = _RRTNode(
+                pos=new_pos, parent=best_parent, cost=min_cost, children=[]
+            )
             tree.append(new_node)
             new_idx = len(tree) - 1
             tree[best_parent].children.append(new_idx)
@@ -467,8 +476,10 @@ class PathPlanner(AsyncROSClient):
                 new_pos, end_pixel
             ) <= goal_tolerance and self._line_of_sight(new_pos, end_pixel):
                 end_cost = new_node.cost + self.distance(new_pos, end_pixel)
-                end_node = _RRTNode(pos=end_pixel, parent=new_idx, cost=end_cost, children=[])
-                
+                end_node = _RRTNode(
+                    pos=end_pixel, parent=new_idx, cost=end_cost, children=[]
+                )
+
                 tree.append(end_node)
                 end_idx = len(tree) - 1
 
@@ -482,8 +493,12 @@ class PathPlanner(AsyncROSClient):
                 path_pixel.reverse()
 
                 # optimize and convert
-                path_pixel = self._greedy_shortcut(path_pixel, max_lookahead=self._greedy_shortcut_max_lookahead)
-                path_pixel = self._smooth_path(path_pixel, iterations=self._path_smooth_iter)
+                path_pixel = self._greedy_shortcut(
+                    path_pixel, max_lookahead=self._greedy_shortcut_max_lookahead
+                )
+                path_pixel = self._smooth_path(
+                    path_pixel, iterations=self._path_smooth_iter
+                )
                 path_world = [self._pixel_to_world(p) for p in path_pixel]
 
                 return path_world
@@ -503,9 +518,19 @@ class PathPlanner(AsyncROSClient):
     async def pose_handler(self, pose):
         self.start_pos = (pose.x, pose.y)
 
+    # @aparsedata(Goal2D)
+    # async def goal_handler(self, goal):
+    #     self.end_pos = (goal.x, goal.y)
+
     @aparsedata(Goal2D)
-    async def goal_handler(self, goal):
+    async def goal_handler(self, goal, from_node):
         self.end_pos = (goal.x, goal.y)
+
+        await self.anon(
+            from_node,
+            GOAL_REPLY_ANON,
+            GoalStateEnumDatatype.encode(GoalStateEnum.SUCCESS),
+        )
 
 
 async def main():
@@ -514,8 +539,12 @@ async def main():
     rebuild_check_time = get_config("path_planner.miniros.rebuild_check_time")
     max_no_rebuild_time = get_config("path_planner.miniros.max_no_rebuild_time")
 
-    min_distance_from_start_to_goal = get_config("path_planner.pathfinder.min_distance_to_rebuild")
-    min_distance_between_goals = get_config("path_planner.pathfinder.min_distance_between_goals")
+    min_distance_from_start_to_goal = get_config(
+        "path_planner.pathfinder.min_distance_to_rebuild"
+    )
+    min_distance_between_goals = get_config(
+        "path_planner.pathfinder.min_distance_between_goals"
+    )
 
     max_iter = get_config("path_planner.pathfinder.max_iter")
     step_size = get_config("path_planner.pathfinder.step_size_px")
@@ -526,14 +555,14 @@ async def main():
         await client.wait()
 
         path_topic = await client.topic(
-            naming.Topic.PP_PATH, 
+            naming.Topic.PP_PATH,
             NumpyArray,
         )
 
         prev_goal = None
         k = 0
         failed = 0
-        
+
         while True:
             await asyncio.sleep(rebuild_check_time)
             k += 1
@@ -573,7 +602,7 @@ async def main():
                         step_size=step_size,
                         goal_tolerance=goal_tolerance,
                         search_radius_factor=search_radius_factor,
-                        allow_unknown=True
+                        allow_unknown=True,
                     )
                     build_end = time.monotonic()
 
@@ -581,28 +610,25 @@ async def main():
 
                 if path is None:
                     failed += 1
-                    
+
                     k = 30
                     if failed >= 3:
                         await path_topic.post([])
                         failed = 0
-                    
+
                     print(f"[] Failed path in {build_end - build_start} seconds")
 
                 else:
                     failed = 0
-                    
+
                     await path_topic.post(np.asarray(path))
                     print(f"[] Built path in {build_end - build_start} seconds")
 
                 prev_goal = client.end_pos
-                
+
     run_task = asyncio.create_task(run())
 
-    await asyncio.gather(
-        client.run(),
-        run_task
-    )
+    await asyncio.gather(client.run(), run_task)
 
 
 if __name__ == "__main__":

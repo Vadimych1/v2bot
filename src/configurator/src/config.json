@@ -60,6 +60,13 @@
             "baudrate": 115200
         }
     },
+    "behavior_manager": {
+        "exploration": {
+            "weight_distance": 1.0,
+            "weight_information": 1.0,
+            "weight_risk": 1.0
+        }
+    },
     "camera": {
         "device_idx": 0,
         "camera_matrix": [

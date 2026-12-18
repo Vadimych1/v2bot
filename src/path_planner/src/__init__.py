@@ -1,3 +1,5 @@
-
 # Add your importables here
-from miniros_path_planner.source.datatypes import *
+from .source.datatypes import *
+
+GOAL_REPLY_ANON = "goalrep"
+GOAL_ANON = "goal"

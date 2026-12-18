@@ -121,7 +121,7 @@ class ArmControllerClient(AsyncROSClient):
 
             await self.anon(
                 from_node,
-                "grab_state",
+                GRAB_STATE_ANON,
                 GrabStateEnumDatatype.encode(GrabStateEnum.ACCEPTED),
             )
 
@@ -129,7 +129,7 @@ class ArmControllerClient(AsyncROSClient):
 
         await self.anon(
             from_node,
-            "grab_state",
+            GRAB_STATE_ANON,
             GrabStateEnumDatatype.encode(GrabStateEnum.BUSY),
         )
 
@@ -148,7 +148,7 @@ class ArmControllerClient(AsyncROSClient):
 
             await self.anon(
                 from_node,
-                "place_state",
+                PLACE_STATE_ANON,
                 PlaceStateEnumDatatype.encode(PlaceStateEnum.ACCEPTED),
             )
 
@@ -157,7 +157,7 @@ class ArmControllerClient(AsyncROSClient):
             
             await self.anon(
                 from_node,
-                "place_state",
+                PLACE_STATE_ANON,
                 PlaceStateEnumDatatype.encode(PlaceStateEnum.EMPTY),
             )
 
@@ -165,13 +165,9 @@ class ArmControllerClient(AsyncROSClient):
 
         await self.anon(
             from_node,
-            "place_state",
+            PLACE_STATE_ANON,
             PlaceStateEnumDatatype.encode(PlaceStateEnum.BUSY),
         )
-
-
-# TODO: b = 2a * sin(phi / 2) - формула расстояния между двумя сторонами клешни по углу
-
 
 async def main():
     port = get_config("arm_controller.serial.port")
