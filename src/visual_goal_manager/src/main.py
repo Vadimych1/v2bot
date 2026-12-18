@@ -9,7 +9,18 @@ from fastapi.responses import FileResponse
 import uvicorn
 
 from miniros import AsyncROSClient, datatypes, naming, aparsedata
-from miniros.util.datatypes import OccupancyGrid, Goal2D, CmdVel3DoF, TimedPose3DoF, TimedOdometry3DoF
+from miniros_behavior_manager import (
+    BehaviorStateEnumDatatype,
+    BehaviorState,
+    BEHAVIOR_STATE_ANON,
+    CLIENT_NAME as BEHAVIOR_MANAGER,
+)
+from miniros.util.datatypes import (
+    OccupancyGrid,
+    CmdVel3DoF,
+    TimedPose3DoF,
+    TimedOdometry3DoF,
+)
 from miniros_configurator import get_config
 
 import importlib.resources
@@ -21,8 +32,6 @@ class GoalManagerClient(AsyncROSClient):
 
     def __init__(self, ip="localhost", port=3000):
         super().__init__(naming.Node.GOAL_MANAGER, ip, port)
-
-        self.goal_topic = None
 
         self.latest_map = None
         self.saved_pose = None
@@ -39,47 +48,89 @@ class GoalManagerClient(AsyncROSClient):
         self._free_lower_threshold = get_config("free_lower_threshold")
 
         # topics
-        self.add_topic_handler(self.cmdvel_handler, 
+        self.add_topic_handler(
+            self.cmdvel_handler,
             naming.Node.MOTION_CONTROLLER,
             naming.Topic.MC_CMDVEL,
         )
-        
-        self.add_topic_handler(self.occupancy_grid_handler,
+
+        self.add_topic_handler(
+            self.occupancy_grid_handler,
             naming.Node.SLAM,
             naming.Topic.SLAM_OCCUPANCY_GRID,
         )
-        
-        self.add_topic_handler(self.pose_handler,
+
+        self.add_topic_handler(
+            self.pose_handler,
             naming.Node.SLAM,
             naming.Topic.SLAM_POSE,
         )
-        
-        self.add_topic_handler(self.odometry_handler,
+
+        self.add_topic_handler(
+            self.odometry_handler,
             naming.Node.MOTOR_CONTROLLER,
             naming.Topic.O_POSE,
         )
-        
-        self.add_topic_handler(self.path_handler,
+
+        self.add_topic_handler(
+            self.path_handler,
             naming.Node.PATH_PLANNER,
             naming.Topic.PP_PATH,
         )
-        
+
         # anon
         self.add_anon_handler(
-            self.saves_handler, 
+            self.saves_handler,
             "saves",
         )
 
+    # ------------------------------------------------------------------
+    # Mode handling (EXPLORE / IDLE / DO TASK)
+    # ------------------------------------------------------------------
+
+    async def handle_mode(self, mode: str):
+        """Handle a mode change requested from the web UI.
+
+        :param mode: "explore", "idle" or "task"
+        """
+
+        state = None
+        if mode == "explore":
+            state = BehaviorState.EXPLORING
+
+        elif mode == "idle":
+            state = BehaviorState.IDLE
+
+        elif mode == "task":
+            state = BehaviorState.COMPLETING_TASK
+
+        if state is None:
+            print("unknown mode:", mode)
+            return
+
+        await self.anon(
+            BEHAVIOR_MANAGER,
+            BEHAVIOR_STATE_ANON,
+            BehaviorStateEnumDatatype.encode(state),
+        )
+
+    # ------------------------------------------------------------------
+    # ROS topic handlers
+    # ------------------------------------------------------------------
+
     @aparsedata(CmdVel3DoF)
     async def cmdvel_handler(self, data):
-        self.latest_cmdvel = {"linear": float(data.tangent), "angular": float(data.angular)}
+        self.latest_cmdvel = {
+            "linear": float(data.tangent),
+            "angular": float(data.angular),
+        }
         await self.broadcast({"type": "cmdvel", "cmdvel": self.latest_cmdvel})
 
     @aparsedata(OccupancyGrid)
     async def occupancy_grid_handler(self, data):
         self.latest_map = data
         await self.broadcast_map(data)
-        
+
     @aparsedata(TimedPose3DoF)
     async def pose_handler(self, data):
         self.saved_pose = self.latest_odometry_pose
@@ -88,11 +139,8 @@ class GoalManagerClient(AsyncROSClient):
             "y": data.y,
             "heading": data.theta,
         }
-        
-        await self.broadcast({
-            "type": "slam_pose",
-            "pose": self.latest_slam_pose
-        })
+
+        await self.broadcast({"type": "slam_pose", "pose": self.latest_slam_pose})
 
     @aparsedata(TimedOdometry3DoF)
     async def odometry_handler(self, data):
@@ -101,12 +149,15 @@ class GoalManagerClient(AsyncROSClient):
             "y": float(data.y),
             "heading": float(data.theta),
         }
-        
-        if self.latest_slam_pose != None and self.saved_pose != None:
+
+        if self.latest_slam_pose is not None and self.saved_pose is not None:
             self.latest_pose = {
-                "x": self.latest_slam_pose["x"] + (self.latest_odometry_pose["x"] - self.saved_pose["x"]),
-                "y": self.latest_slam_pose["y"] + (self.latest_odometry_pose["y"] - self.saved_pose["y"]),
-                "heading": self.latest_slam_pose["heading"] + (self.latest_odometry_pose["heading"] - self.saved_pose["heading"]),
+                "x": self.latest_slam_pose["x"]
+                + (self.latest_odometry_pose["x"] - self.saved_pose["x"]),
+                "y": self.latest_slam_pose["y"]
+                + (self.latest_odometry_pose["y"] - self.saved_pose["y"]),
+                "heading": self.latest_slam_pose["heading"]
+                + (self.latest_odometry_pose["heading"] - self.saved_pose["heading"]),
             }
 
         await self.broadcast({"type": "pose", "pose": self.latest_pose})
@@ -123,29 +174,29 @@ class GoalManagerClient(AsyncROSClient):
     async def saves_handler(self, data: str, from_node: str):
         try:
             saves = json.loads(data)
-        
+
         except Exception as e:
             print(f"saves reply: {e}", flush=True)
             return
-        
+
         self.latest_saves = saves
         await self.broadcast({"type": "saves", "saves": saves})
 
     async def trigger_saves_list(self):
         await self.anon(
-            naming.Node.SLAM, 
-            "saves", 
+            naming.Node.SLAM,
+            "saves",
             b"saves",
         )
-    
+
     async def trigger_save(self):
         await self.anon(
-            naming.Node.SLAM, 
-            "save", 
+            naming.Node.SLAM,
+            "save",
             b"!",
         )
         asyncio.create_task(self._refresh_saves_later(1.0))
-    
+
     async def trigger_load(self, name: str):
         await self.anon(
             naming.Node.SLAM,
@@ -245,36 +296,31 @@ async def websocket_endpoint(websocket: WebSocket):
             await websocket.send_json(
                 {"type": "cmdvel", "cmdvel": client.latest_cmdvel}
             )
-            
+
         if client.latest_slam_pose is not None:
             await websocket.send_json(
                 {"type": "slam_pose", "pose": client.latest_slam_pose}
             )
-        
+
         if client.latest_saves is not None:
-            await websocket.send_json(
-                {"type": "saves", "saves": client.latest_saves}
-            )
+            await websocket.send_json({"type": "saves", "saves": client.latest_saves})
 
         while True:
             message = await websocket.receive_json()
             message_type = message.get("type")
 
-            if message_type == "goal":
-                x = float(message["x"])
-                y = float(message["y"])
+            if message_type == "mode":
+                mode = message.get("mode", "")
+                await client.handle_mode(mode)
 
-                if client.goal_topic is not None:
-                    await client.goal_topic.post(Goal2D(x=x, y=y))
-            
             elif message_type == "save":
                 await client.trigger_save()
-            
+
             elif message_type == "load":
                 name = message.get("name", "")
                 if name:
                     await client.trigger_load(name)
-            
+
             elif message_type == "saves_list":
                 await client.trigger_saves_list()
 
@@ -305,10 +351,6 @@ async def web_task():
 async def main():
     async def _job():
         await client.wait()
-        client.goal_topic = await client.topic(
-            naming.Topic.GM_GOAL, 
-            Goal2D
-        )
 
     await asyncio.gather(ros_task(), web_task(), _job())
 

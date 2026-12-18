@@ -121,6 +121,11 @@ class BehaviorManagerClient(AsyncROSClient):
             self.on_goal_reply,
             GOAL_REPLY_ANON,
         )
+        
+        self.add_anon_handler(
+            self.on_behavior_state,
+            BEHAVIOR_STATE_ANON,
+        )
 
         self.logger = get_logger(CLIENT_NAME)
 
@@ -283,6 +288,10 @@ class BehaviorManagerClient(AsyncROSClient):
         elif reply is GoalStateEnum.SUCCESS:
             self.logger.debug("successfully set the goal")
 
+    @aparsedata(BehaviorStateEnumDatatype)
+    async def on_behavior_state(self, state: BehaviorState):
+        self._sm.state = state
+
 
 async def main():
     client = BehaviorManagerClient()
@@ -304,6 +313,10 @@ async def main():
             state = client._sm.state
 
             if state == BehaviorState.IDLE:
+                if current_goal != None:
+                    current_goal = None
+                    await client.go_to(*client._pose[:2])
+
                 await asyncio.sleep(1)
 
             elif state == BehaviorState.EXPLORING:
