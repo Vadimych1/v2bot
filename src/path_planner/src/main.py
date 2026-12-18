@@ -574,6 +574,7 @@ async def main():
 
             not_reached = (
                 client.start_pos is not None
+                and client.end_pos is not None
                 and client.distance(client.start_pos, client.end_pos)
                 > min_distance_from_start_to_goal
             )
@@ -589,11 +590,12 @@ async def main():
             )
 
             if not not_reached and not reached_posted:
-                await client.anon(
-                    client.requester,
-                    GOAL_REPLY_ANON,
-                    GoalStateEnumDatatype.encode(GoalStateEnum.GOAL_REACHED),
-                )
+                if client.requester is not None:
+                    await client.anon(
+                        client.requester,
+                        GOAL_REPLY_ANON,
+                        GoalStateEnumDatatype.encode(GoalStateEnum.GOAL_REACHED),
+                    )
 
             if needs_rebuild:
                 reached_posted = False

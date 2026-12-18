@@ -14,8 +14,8 @@ class ArduinoSerial:
         self.running = Event()
         self._lock = Lock()
 
-    async def set_speeds(self, left: float, right: float):
-        data = f"S {left:.4f} {right:.4f}\n"
+    async def set_speeds(self, linear: float, angular: float):
+        data = f"V {linear:.4f} {angular:.4f}\n"
         
         async with self._lock:
             await self.serial.write(data.encode())

@@ -289,7 +289,7 @@ class BehaviorManagerClient(AsyncROSClient):
             self.logger.debug("successfully set the goal")
 
     @aparsedata(BehaviorStateEnumDatatype)
-    async def on_behavior_state(self, state: BehaviorState):
+    async def on_behavior_state(self, state: BehaviorState, _):
         self._sm.state = state
 
 

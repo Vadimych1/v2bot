@@ -11,12 +11,7 @@ authors = [
 ]
 requires-python = ">=3.9"
 readme = "README.md"
-dependencies = [
-   "fastapi>=0.141.0",
-   "uvicorn>=0.52.4",
-   "pillow>=12.2.0",
-   "websockets>=15.0.0"
-]
+dependencies = []
 
 [tool.hatch.build.targets.wheel]
 artifacts = ["miniros_visual_goal_manager/*.xml", "miniros_visual_goal_manager/web/*.html"]
