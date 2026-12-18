@@ -10,6 +10,6 @@
 
 	<requirements>
 		<!-- <pip>git+https://github.com/Vadimych1/vgslam.git#egg=vgslam</pip> -->
-		<miniros>miniros&gt;=1.1.0</miniros>
+		<!-- <miniros>miniros&gt;=1.1.0</miniros> -->
 	</requirements>
 </package>
