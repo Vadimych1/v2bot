@@ -23,7 +23,6 @@ class CandidateGenerator:
     ) -> None:
         self.robot_radius = robot_radius
         self.safety_margin = safety_margin
-
         self.min_clearance = robot_radius + safety_margin
 
     def generate(

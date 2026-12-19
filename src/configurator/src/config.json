@@ -62,9 +62,9 @@
     },
     "behavior_manager": {
         "exploration": {
-            "weight_distance": 1.0,
-            "weight_information": 1.0,
-            "weight_risk": 1.0
+            "weight_distance": 0.25,
+            "weight_information": 0.60,
+            "weight_risk": 0.15
         }
     },
     "camera": {

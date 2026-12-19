@@ -34,6 +34,26 @@ class FrontierDetector:
         if connectivity == 8:
             self._neighbors += [(-1, -1), (-1, 1), (1, -1), (1, 1)]
 
+        self.min_frontier_size = 10
+        self.unknown_search_radius = 10
+        self.information_lookup_coefficient = 2
+
+    def local_unknown_gain(
+        self, unknown: np.ndarray, cluster: np.ndarray, radius: int = 10
+    ):
+        x = cluster[:, 0]
+        y = cluster[:, 1]
+
+        x0 = max(0, x.min() - radius)
+        x1 = min(unknown.shape[1], x.max() + radius + 1)
+
+        y0 = max(0, y.min() - radius)
+        y1 = min(unknown.shape[0], y.max() + radius + 1)
+
+        region = unknown[y0:y1, x0:x1]
+
+        return np.count_nonzero(region)
+
     def _classify_map(self, grid: np.ndarray):
         fin = np.isfinite(grid)
         unknown = (
@@ -127,6 +147,16 @@ class FrontierDetector:
                     size=len(cells),
                 )
             )
+
+        clusters = [
+            c
+            for c in clusters
+            if c.size > self.min_frontier_size
+            and self.local_unknown_gain(
+                unknown_mask, c.cells, self.unknown_search_radius
+            )
+            > c.size * self.information_lookup_coefficient
+        ]
 
         return clusters
 
