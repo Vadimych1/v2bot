@@ -326,7 +326,7 @@ class PathPlanner(AsyncROSClient):
 
         return optimized_path
 
-    def _smooth_path(self, path, iterations=3):
+    def _smooth_path(self, path, iterations=2):
         for _ in range(iterations):
             new_path = [path[0]]
 
@@ -334,14 +334,20 @@ class PathPlanner(AsyncROSClient):
                 x = 0.25 * path[i - 1][0] + 0.5 * path[i][0] + 0.25 * path[i + 1][0]
                 y = 0.25 * path[i - 1][1] + 0.5 * path[i][1] + 0.25 * path[i + 1][1]
 
-                if self._line_of_sight(new_path[-1], (x, y)) and self._is_free((x, y)):
+                # check line of sight from previous point to new one
+                # also check the (x, y) -> path[i + 1] line to validate
+                # the fallback segment we may append on the next iteration
+                # if smoothing fails
+                if self._line_of_sight(new_path[-1], (x, y)) and self._line_of_sight(
+                    (x, y), path[i + 1]
+                ):
                     new_path.append((x, y))
 
                 else:
                     new_path.append(path[i])
 
             new_path.append(path[-1])
-            path = new_path.copy()
+            path = new_path
 
         return path
 
